@@ -391,7 +391,7 @@ const FIREBASE_CONFIG = {
   appId: "..."
 };
 */
-const VERSION = 'F3.2';
+const VERSION = 'F3.3';
 
 /* ---------- utils ---------- */
 const $ = s => document.querySelector(s);
@@ -4225,46 +4225,85 @@ function srUpdate(){
   if (!any) { el.innerHTML = '<div class="empty">輸入關鍵字，或按右上角開啟更多篩選<br><small>多個關鍵字用空白分開</small></div>'; return; }
   const res = srMatch(), tw = compute().tw; let e = 0, i = 0;
   for (const t of res) { if (t.type === 'expense') e += tw[t.id].amt + tw[t.id].fee; else if (t.type === 'income') i += tw[t.id].amt; else e += tw[t.id].fee; }
-  el.innerHTML = `<div class="sec" style="margin-top:6px;position:sticky;top:0;z-index:6;background:var(--bg);padding-top:6px;padding-bottom:6px"><h3>${res.length} 筆${bcCan(res) ? `<button class="sm" style="color:var(--acc);font-weight:600;margin-left:10px" onclick="openBatchCat()">批次改分類 ›</button>` : ''}</h3><span class="sm"><span class="exp">${twd(-e)}</span>　<span class="inc">${twd(i, true)}</span></span></div>
+  el.innerHTML = `<div class="sec" style="margin-top:6px;position:sticky;top:0;z-index:6;background:var(--bg);padding-top:6px;padding-bottom:6px"><h3>${res.length} 筆${bcCan(res) ? `<button class="sm" style="color:var(--acc);font-weight:600;margin-left:10px" onclick="openBatchCat()">批次修改 ›</button>` : ''}</h3><span class="sm"><span class="exp">${twd(-e)}</span>　<span class="inc">${twd(i, true)}</span></span></div>
     <div class="list">${res.length ? res.slice(0, SR.limit).map(t => txnRow(t, null, true)).join('') : '<div class="empty">找不到符合的紀錄</div>'}</div>
     ${res.length > SR.limit ? `<div style="margin:12px 16px"><button class="btn sec2" onclick="SR.limit+=200;srUpdate()">顯示更多（還有 ${res.length - SR.limit} 筆）</button></div>` : ''}<div style="height:30px"></div>`;
 }
-/* ===== V3.39 批次改分類：搜尋結果 → 勾選 → 換成新分類（確認後才改，可復原） ===== */
+/* ===== V3.39 批次修改（V3.40 擴大）：搜尋結果 → 勾選 → 改分類／商家／備註／專案／分析類型（確認後才改，可復原）；帳戶、金額、日期不開放 ===== */
 let BC = null;
 const bcOk = t => t.type !== 'transfer' && !!S.data.txns[t.id] && (typeof canEditTxn !== 'function' || canEditTxn(S.data.txns[t.id]));
 const bcCan = res => (typeof isPar !== 'function' || isPar()) && res.some(bcOk);
 const bcName = id => { const C = S.data.categories, c = C[id], m = c && c.parent ? C[c.parent] : null; return c ? (m ? m.name + ' › ' : '') + c.name : '（沒有分類）'; };
+const bcNew = (type) => ({type, off:new Set(), to:'', sm:'', sv:'', nm:'', nv:'', nf:'', pj:'', at:''});
 function openBatchCat(){ const res = srMatch().filter(bcOk), ne = res.filter(t => t.type === 'expense').length;
-  BC = {type:ne >= res.length - ne ? 'expense' : 'income', off:new Set(), to:''}; openLayer('bcat', renderBatchCat, 'full'); }
+  BC = bcNew(ne >= res.length - ne ? 'expense' : 'income'); openLayer('bcat', renderBatchCat, 'full'); }
 const bcList = () => srMatch().filter(t => bcOk(t) && t.type === BC.type);
 function bcTog(id, on){ if (on) BC.off.delete(id); else BC.off.add(id); redraw('bcat'); }
 function bcAll(on){ BC.off = on ? new Set() : new Set(bcList().map(t => t.id)); redraw('bcat'); }
+/* 一筆套用後的樣子；沒變回傳 null */
+function bcApplyOne(raw){
+  const x = {...raw};
+  if (BC.to && S.data.categories[BC.to]) x.catId = BC.to;
+  if (BC.sm === 'set' && BC.sv.trim()) x.store = BC.sv.trim(); else if (BC.sm === 'clr') delete x.store;
+  const n0 = raw.note || '';
+  if (BC.nm === 'set') x.note = BC.nv; else if (BC.nm === 'add' && BC.nv) x.note = n0 ? n0 + ' ' + BC.nv : BC.nv;
+  else if (BC.nm === 'rep' && BC.nf) x.note = n0.split(BC.nf).join(BC.nv); else if (BC.nm === 'clr') x.note = '';
+  if (BC.pj === '__none') x.projectId = null; else if (BC.pj && S.data.projects[BC.pj]) x.projectId = BC.pj;
+  if (BC.at === '__cat') delete x.atype; else if (BC.at) x.atype = BC.at;
+  const same = ['catId', 'store', 'note', 'projectId', 'atype'].every(k => (x[k] || '') === (raw[k] || ''));
+  return same ? null : x;
+}
+function bcChanges(){ const out = []; for (const t of bcList()) { if (BC.off.has(t.id)) continue; const x = bcApplyOne(S.data.txns[t.id]); if (x) out.push(x); } return out; }
+function bcWhat(){ const w = [];
+  if (BC.to && S.data.categories[BC.to]) w.push(`分類 → ${bcName(BC.to)}`);
+  if (BC.sm === 'set' && BC.sv.trim()) w.push(`商家 → ${BC.sv.trim()}`); else if (BC.sm === 'clr') w.push('商家清空');
+  if (BC.nm === 'set') w.push(BC.nv ? `備註 → ${BC.nv}` : '備註清空'); else if (BC.nm === 'add' && BC.nv) w.push(`備註後面加「${BC.nv}」`);
+  else if (BC.nm === 'rep' && BC.nf) w.push(`備註「${BC.nf}」換成「${BC.nv}」`); else if (BC.nm === 'clr') w.push('備註清空');
+  if (BC.pj === '__none') w.push('專案 → 無專案'); else if (BC.pj && S.data.projects[BC.pj]) w.push(`專案 → ${S.data.projects[BC.pj].name}`);
+  if (BC.at === '__cat') w.push('分析類型 → 依分類'); else if (BC.at) w.push(`分析類型 → ${ATYPE[BC.at]}`);
+  return w; }
+function bcSum(){ const ch = bcChanges(), w = bcWhat(), b = document.getElementById('bcBtn'), i = document.getElementById('bcInfo');
+  if (i) i.innerHTML = w.length ? `會改 <b>${ch.length}</b> 筆：${esc(w.join('、'))}${ch.length < bcList().filter(t => !BC.off.has(t.id)).length ? `<br><span class="tx2">其他勾選的已經是這樣，不用改</span>` : ''}` : '<span class="tx2">還沒選要改什麼</span>';
+  if (b) { b.disabled = !ch.length; b.style.opacity = ch.length ? '' : '.45'; b.textContent = ch.length ? `套用到 ${ch.length} 筆` : '先選要改什麼'; } }
 function renderBatchCat(){
-  const C = S.data.categories, all = bcList(), sel = all.filter(t => !BC.off.has(t.id)), chg = sel.filter(t => t.catId !== BC.to);
+  const C = S.data.categories, all = bcList(), sel = all.filter(t => !BC.off.has(t.id));
   const mixed = srMatch().filter(bcOk).some(t => t.type !== BC.type), sum = sel.reduce((s, t) => s + (+t.amount || 0), 0);
   const mains = Object.values(C).filter(c => c.type === BC.type && !c.parent && !c.hidden).sort(byOrder);
-  const opts = `<option value="">選新分類…</option>` + mains.map(m => `<option value="${m.id}" ${BC.to === m.id ? 'selected' : ''}>${esc(m.name)}</option>` +
-    Object.values(C).filter(c => c.parent === m.id && !c.hidden).sort(byOrder).map(c => `<option value="${c.id}" ${BC.to === c.id ? 'selected' : ''}>　${esc(m.name)} › ${esc(c.name)}</option>`).join('')).join('');
+  const so = (v, l, cur) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`;
+  const catO = so('', '不改', BC.to) + mains.map(m => so(m.id, m.name, BC.to) + Object.values(C).filter(c => c.parent === m.id && !c.hidden).sort(byOrder).map(c => so(c.id, '　' + m.name + ' › ' + c.name, BC.to)).join('')).join('');
+  const stores = [...new Set(Object.values(S.data.txns).map(t => (t.store || '').trim()).filter(Boolean))].sort();
+  const pjO = so('', '不改', BC.pj) + so('__none', '無專案', BC.pj) + Object.values(S.data.projects || {}).filter(p => !p.hidden).map(p => so(p.id, p.name, BC.pj)).join('');
+  const atO = so('', '不改', BC.at) + so('__cat', '依分類（清掉單筆設定）', BC.at) + (BC.type === 'income' ? ATYPE_INC : ATYPE_EXP).map(k => so(k, ATYPE[k], BC.at)).join('');
+  const sel2 = (k, opts, extra) => `<select onchange="BC.${k}=this.value;redraw('bcat')" style="width:100%">${opts}</select>${extra || ''}`;
+  const inp = (k, ph, list) => `<input value="${esc(BC[k])}" placeholder="${ph}" ${list ? `list="${list}"` : ''} oninput="BC.${k}=this.value;bcSum()" style="margin-top:6px">`;
+  const fld = (lb, body) => `<div class="fld" style="margin:0 0 10px"><label>${lb}</label>${body}</div>`;
   const rows = all.map(t => `<label class="row" style="cursor:pointer"><input type="checkbox" ${BC.off.has(t.id) ? '' : 'checked'} onchange="bcTog('${t.id}', this.checked)" style="width:20px;height:20px;flex:none;accent-color:var(--acc)"><span class="mid"><b>${esc(t.store || t.note || bcName(t.catId))}</b><small>${t.date.replace(/-/g, '/')}・${esc(bcName(t.catId))}${t.store && t.note ? '・' + esc(t.note) : ''}</small></span><span class="amt">${twd(t.amount)}</span></label>`).join('');
-  return `<div class="lin"><div class="lhd"><button class="ib" onclick="closeLayer('bcat')">${ic('left',24)}</button><h2>批次改分類</h2><span style="width:40px"></span></div>
+  const html = `<div class="lin"><div class="lhd"><button class="ib" onclick="closeLayer('bcat')">${ic('left',24)}</button><h2>批次修改</h2><span style="width:40px"></span></div>
     <div class="fscroll">
-      ${mixed ? `<div class="seg" style="display:flex;margin:4px 16px 10px"><button style="flex:1" class="${BC.type === 'expense' ? 'on' : ''}" onclick="BC={type:'expense',off:new Set(),to:''};redraw('bcat')">支出</button><button style="flex:1" class="${BC.type === 'income' ? 'on' : ''}" onclick="BC={type:'income',off:new Set(),to:''};redraw('bcat')">收入</button></div>` : ''}
-      <div class="card mt0"><div class="fld" style="margin:0"><label>改成</label><select onchange="BC.to=this.value;redraw('bcat')">${opts}</select></div>
-        <div class="sm tx2" style="margin-top:8px">勾選 ${sel.length} 筆・${twd(sum)}${BC.to && chg.length < sel.length ? `（其中 ${sel.length - chg.length} 筆已經是這個分類）` : ''}</div>
-        <div class="sm tx2" style="margin-top:4px">只改分類，金額、日期、帳戶、備註都不動；報表、預算、分析會自動跟著變。</div></div>
-      <div class="sec"><h3>${all.length} 筆</h3><span class="sm"><button style="color:var(--acc);font-weight:600" onclick="bcAll(true)">全選</button>　<button style="color:var(--acc);font-weight:600" onclick="bcAll(false)">全不選</button></span></div>
+      ${mixed ? `<div class="seg" style="display:flex;margin:4px 16px 10px"><button style="flex:1" class="${BC.type === 'expense' ? 'on' : ''}" onclick="BC=bcNew('expense');redraw('bcat')">支出</button><button style="flex:1" class="${BC.type === 'income' ? 'on' : ''}" onclick="BC=bcNew('income');redraw('bcat')">收入</button></div>` : ''}
+      <div class="card mt0">
+        ${fld('分類', sel2('to', catO))}
+        ${fld('商家', sel2('sm', so('', '不改', BC.sm) + so('set', '改成…', BC.sm) + so('clr', '清空', BC.sm), BC.sm === 'set' ? inp('sv', '例：Claude', 'bcStores') : ''))}
+        ${fld('備註', sel2('nm', so('', '不改', BC.nm) + so('set', '整個換成…', BC.nm) + so('add', '加在後面…', BC.nm) + so('rep', '把某段文字換掉…', BC.nm) + so('clr', '清空', BC.nm),
+          BC.nm === 'set' ? inp('nv', '新備註（空白＝清空）') : BC.nm === 'add' ? inp('nv', '要加的文字') : BC.nm === 'rep' ? inp('nf', '找這段文字（大小寫要一樣）') + inp('nv', '換成（空白＝刪掉這段）') : ''))}
+        ${fld('專案', sel2('pj', pjO))}
+        ${fld('分析類型', sel2('at', atO))}
+        <datalist id="bcStores">${stores.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+        <div class="sm" id="bcInfo" style="margin-top:2px"></div>
+        <div class="sm tx2" style="margin-top:6px">金額、日期、帳戶不會動；報表、預算、分析會自動跟著變。</div></div>
+      <div class="sec"><h3>勾選 ${sel.length}／${all.length} 筆・${twd(sum)}</h3><span class="sm"><button style="color:var(--acc);font-weight:600" onclick="bcAll(true)">全選</button>　<button style="color:var(--acc);font-weight:600" onclick="bcAll(false)">全不選</button></span></div>
       <div class="list">${rows || '<div class="empty">沒有可以改的紀錄</div>'}</div>
       <div style="height:20px"></div></div>
-    <div style="padding:10px 16px;background:var(--card);border-top:1px solid var(--line)"><button class="btn" ${BC.to && chg.length ? '' : 'disabled style="opacity:.45"'} onclick="bcApply()">${BC.to ? `改成「${esc(bcName(BC.to))}」（${chg.length} 筆）` : '先選新分類'}</button></div></div>`;
+    <div style="padding:10px 16px;background:var(--card);border-top:1px solid var(--line)"><button class="btn" id="bcBtn" onclick="bcApply()">先選要改什麼</button></div></div>`;
+  setTimeout(bcSum, 0); return html;
 }
 async function bcApply(){
-  if (!S.data.categories[BC.to]) return toast('請先選新分類');
-  const ids = bcList().filter(t => !BC.off.has(t.id) && t.catId !== BC.to).map(t => t.id), nm = bcName(BC.to); if (!ids.length) return toast('沒有要改的紀錄');
-  if (!confirm(`把 ${ids.length} 筆改成「${nm}」？`)) return;
-  const olds = ids.map(id => ({...S.data.txns[id]})), after = () => { render(); for (const L of [...LAYERS]) if (L.key !== 'search') redraw(L.key); srUpdate(); };
-  await bulkPut('txns', ids.map(id => ({...S.data.txns[id], catId:BC.to})));
+  const ch = bcChanges(), w = bcWhat(); if (!ch.length) return toast('沒有要改的紀錄');
+  if (!confirm(`把 ${ch.length} 筆改成：\n${w.join('\n')}`)) return;
+  const olds = ch.map(x => ({...S.data.txns[x.id]})), after = () => { render(); for (const L of [...LAYERS]) if (L.key !== 'search') redraw(L.key); srUpdate(); };
+  await bulkPut('txns', ch);
   closeLayer('bcat'); after();
-  undoBar(`已把 ${ids.length} 筆改成「${esc(nm)}」`, () => bulkPut('txns', olds).then(after));
+  undoBar(`已修改 ${ch.length} 筆`, () => bulkPut('txns', olds).then(after));
 }
 
 /* ---------- family members & identity ---------- */
