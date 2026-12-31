@@ -391,7 +391,7 @@ const FIREBASE_CONFIG = {
   appId: "..."
 };
 */
-const VERSION = 'F3.0';
+const VERSION = 'F3.2';
 
 /* ---------- utils ---------- */
 const $ = s => document.querySelector(s);
@@ -2764,6 +2764,7 @@ let PI = null, PTM = 0, CFF = null;
 const ptW = () => S.settings.wish || [], ptIn = () => S.settings.cfIn || [], ptOut = () => S.settings.cfOut || [];
 const ptAccs = () => accList().filter(a => a.inNW !== false);
 const wishCard = w => S.data.accounts[w.aid]?.type === 'credit';
+const ptCMi = (a, close, d) => { if (!close) return ptMi(d); const c = pd(close), n = new Date(); return (c.getFullYear() - n.getFullYear()) * 12 + c.getMonth() + (a.dueDay > a.closeDay ? 0 : 1) - n.getMonth(); };   /* V3.38 帳單月份（2/27 遇週六順延 3/1 仍算 2 月） */
 const ptMi = d => { const n = new Date(), x = pd(d); return (x.getFullYear() - n.getFullYear()) * 12 + x.getMonth() - n.getMonth(); };
 const ptMon = i => { const n = new Date(), d = new Date(n.getFullYear(), n.getMonth() + i, 1); return ymG(d.getFullYear(), d.getMonth()); };
 const wD = w => w.d || (w.ym ? (w.ym === today().slice(0, 7) ? today() : w.ym + '-01') : '');   /* V3.37 待購想買日期（舊資料只有月份：本月＝今天，其他＝那月 1 號） */
@@ -2788,7 +2789,7 @@ function ptExpand(x, sign, kind){
 }
 function ptPieces(w, a){
   const td = today(), b0 = wD(w) > td ? wD(w) : td, base = addD(b0, postDaysOf(a)), p = wishPlan(w), out = [], cyc = a.closeDay && a.dueDay;
-  for (let i = 0; i < p.n; i++) { const d = cardDue(a, base, i), mi = ptMi(d); if (mi > 11) break; out.push({date:d, mi, amt:i ? p.per : p.first, k:i, n:p.n, close:cyc ? closeAdd(a, closeOf(a, base), i) : '', buy:b0, post:base}); }
+  for (let i = 0; i < p.n; i++) { const d = cardDue(a, base, i), mi = ptMi(d), close = cyc ? closeAdd(a, closeOf(a, base), i) : '', cmi = Math.max(0, ptCMi(a, close, d)); if (cmi > 11) break; out.push({date:d, mi, cmi, amt:i ? p.per : p.first, k:i, n:p.n, close, buy:b0, post:base}); }
   return out;
 }
 function ptEngine(ex){
@@ -2797,14 +2798,14 @@ function ptEngine(ex){
   for (const x of ptIn()) if (!x.off) ptExpand(x, 1, 'in').forEach(o => addF(x.aid, o));
   for (const x of ptOut()) if (!x.off) ptExpand(x, -1, 'out').forEach(o => addF(x.aid, o));
   for (const a of ptAccs()) { if (a.type !== 'credit') continue; const ci = cardInfo(a); if (!ci) continue;
-    const bill = (date, amt, name, close) => { if (amt < 1) return; const d = date < td ? td : date, mi = ptMi(d); if (mi > 11) return;
-      addC(a.id, {date:d, mi, amt, name, kind:'bill', close}); if (a.payAcct) addF(a.payAcct, {date:d, mi, amt:-amt, name:`${a.name} 卡費`, kind:'card', card:a.id, close}); };
+    const bill = (date, amt, name, close) => { if (amt < 1) return; const d = date < td ? td : date, mi = ptMi(d), cmi = Math.max(0, ptCMi(a, close, d)); if (cmi > 11) return;
+      addC(a.id, {date:d, mi:cmi, amt, name, kind:'bill', close}); if (a.payAcct) addF(a.payAcct, {date:d, mi, amt:-amt, name:`${a.name} 卡費`, kind:'card', card:a.id, close}); };
     bill(ci.due, ci.remain, '本期帳單', ci.close); bill(dueOf(a, ci.next), ci.post, '下期帳單（目前累計）', ci.next);
     let credit = Math.max(0, (ci.off.u || 0) + Math.max(0, (ci.off.p || 0) - Math.max(0, ci.newPost || 0))); const fut = {};
     cardPieces(a).filter(x => !x.p.payoff && x.p.date > ci.next).sort((x, y) => x.p.date < y.p.date ? -1 : 1).forEach(x => { const v = x.p.amt + x.p.fee, use = Math.min(credit, v); credit -= use; const c = closeOf(a, x.p.date); fut[c] = (fut[c] || 0) + v - use; });
     for (const [c, v] of Object.entries(fut)) bill(dueOf(a, c), v, '已知分期', c); }
   for (const w of ptW()) { if (w.off || w.id === ex || ptPast(w)) continue; const a = A[w.aid]; if (!a) continue;
-    if (a.type === 'credit') ptPieces(w, a).forEach(p => { const nm = w.name + (p.n > 1 ? ` ${p.k + 1}/${p.n}` : ''); addC(a.id, {date:p.date, mi:p.mi, amt:p.amt, name:nm, kind:'wish', wid:w.id}); if (a.payAcct) addF(a.payAcct, {date:p.date, mi:p.mi, amt:-p.amt, name:`${a.name} 卡費・${nm}`, kind:'card', card:a.id, wid:w.id}); });
+    if (a.type === 'credit') ptPieces(w, a).forEach(p => { const nm = w.name + (p.n > 1 ? ` ${p.k + 1}/${p.n}` : ''); addC(a.id, {date:p.date, mi:p.cmi, amt:p.amt, name:nm, kind:'wish', wid:w.id}); if (a.payAcct) addF(a.payAcct, {date:p.date, mi:p.mi, amt:-p.amt, name:`${a.name} 卡費・${nm}`, kind:'card', card:a.id, wid:w.id}); });
     else addF(a.id, {date:wD(w), mi:wD(w) ? Math.max(0, ptMi(wD(w))) : 0, amt:-(+w.amt || 0), name:w.name, kind:'wish', wid:w.id}); }
   return {flow, card};
 }
@@ -2821,10 +2822,10 @@ function ptCalc(w){
     const T0 = ptAcctT(a.id, E, []); for (let mi = 0; mi < 12; mi++) if (T0.rows.slice(mi).every(r => r.end - amt >= 0)) { const T = ptAcctT(a.id, E, [{date:'', mi, amt:-amt, name:w.name, kind:'this'}]); return {T, mi, txt:`最早 ${ptMon(mi)} 可以買，買完月底剩 ${twd(T.rows[mi].end)}`}; }
     return {T:ptAcctT(a.id, E, [{date:'', mi:0, amt:-amt, name:w.name, kind:'this'}]), mi:0, bad:1, txt:'12 個月內都不夠'};
   }
-  const pcs = ptPieces(w, a), mine = pcs.map(p => ({date:p.date, mi:p.mi, amt:p.amt, name:w.name + (p.n > 1 ? ` ${p.k + 1}/${p.n}` : ''), kind:'this'})), T = ptCardT(a.id, E, mine);
+  const pcs = ptPieces(w, a), mine = pcs.map(p => ({date:p.date, mi:p.cmi, fmi:p.mi, amt:p.amt, name:w.name + (p.n > 1 ? ` ${p.k + 1}/${p.n}` : ''), kind:'this'})), T = ptCardT(a.id, E, mine);
   const hv = T.rows.reduce((m, r) => r.due > m.due ? r : m, {due:0, i:0}), ci = cardInfo(a), avail = ci && ci.avail !== null ? ci.avail : a.limit ? a.limit + (compute().bal[a.id] || 0) : null, over = avail !== null && amt > avail;
-  let pay = null; if (a.payAcct && A[a.payAcct]) { const PT = ptAcctT(a.payAcct, E, mine.map(o => ({...o, amt:-o.amt, kind:'card', name:`${a.name} 卡費・${o.name}`}))); pay = {a:A[a.payAcct], end:PT.rows[hv.i].end, bad:PT.rows.some(r => r.end < 0)}; }
-  const per = pcs.length > 1 ? pcs[1].amt : amt, first = pcs[0] ? pcs[0].mi : 0;
+  let pay = null; if (a.payAcct && A[a.payAcct]) { const PT = ptAcctT(a.payAcct, E, mine.map(o => ({...o, mi:o.fmi, amt:-o.amt, kind:'card', name:`${a.name} 卡費・${o.name}`}))); pay = {a:A[a.payAcct], end:PT.rows[hv.i].end, bad:PT.rows.some(r => r.end < 0)}; }
+  const per = pcs.length > 1 ? pcs[1].amt : amt, first = pcs[0] ? pcs[0].cmi : 0;
   return {T, card:1, hv, over, avail, pay, mi:first, bad:over || (pay && pay.bad), noCycle:!ci,
     txt:`${pcs.length > 1 ? `每月卡費多 ${twd(per)}（${ptMon(first)} 起）` : `${ptMon(first)} 卡費多 ${twd(amt)}`}・最重 ${ptMon(hv.i)} 要繳 ${twd(hv.due)}${over ? '・超過可用額度' : ''}`};
 }
@@ -3502,7 +3503,7 @@ const p2 = n => String(n).padStart(2, '0');
 /* ===== F2.5 購買試算裡的「對存錢目標的影響」 ===== */
 function wishGoalCard(){ if (!isPar()) return ''; const on = ptW().filter(w => !w.off && !ptPast(w)), plans = {}, add = Array(12).fill(0);
   for (const w of on) { const a = S.data.accounts[w.aid], p = wishPlan(w); let pcs = [];
-    if (p.n > 1 && a && a.type === 'credit') pcs = ptPieces(w, a).map(x => [x.mi, x.amt]);
+    if (p.n > 1 && a && a.type === 'credit') pcs = ptPieces(w, a).map(x => [x.cmi, x.amt]);
     else if (p.n > 1) { const m0 = wD(w) ? Math.max(0, ptMi(wD(w))) : 0; pcs = [...Array(p.n)].map((_, k) => [m0 + k, k ? p.per : p.first]); }
     plans[w.id] = {n:p.n, pcs}; if (p.n > 1) for (const [i, v] of pcs) if (i >= 0 && i < 12) add[i] += v; }
   return `<div class="card" style="padding:12px 14px"><b>對存錢目標的影響</b>${wishGoalImpact(on, plans, Math.max(0, ...add))}</div>`; }
@@ -3611,10 +3612,10 @@ function renderPT(){
 function openPTItem(id, preset){
   const w = id ? ptW().find(x => x.id === id) : null;
   PI = w ? {...w, d:wD(w), amt:String(w.amt), n:String(w.n || 1), apr:w.apr ? String(w.apr) : ''} : {id:null, name:'', amt:'', d:'', n:'1', aid:'', apr:'', grp:'', ...(preset || {})};
-  PTM = 0; PI._open = null; PI._add = '';
+  PTM = 0; PI._open = null; PI._add = ''; PI._kp = !w; PI._fresh = false;
   openLayer('pti', renderPTItem, 'full', el => swipeOn(el, '#ptTbl', n => { PTM = Math.max(0, Math.min(6, PTM + n * 3)); ptRefresh(); }));
 }
-const ptCur = () => { const isC = S.data.accounts[PI.aid]?.type === 'credit'; return {...PI, ym:PI.d ? PI.d.slice(0, 7) : '', amt:parseFloat(String(PI.amt).replace(/,/g, '')) || 0, n:isC ? (+PI.n || 1) : 1, apr:isC ? (parseFloat(PI.apr) || 0) : 0}; };
+const ptCur = () => { const isC = S.data.accounts[PI.aid]?.type === 'credit'; return {...PI, ym:PI.d ? PI.d.slice(0, 7) : '', amt:evalExpr(String(PI.amt || '').replace(/,/g, '')) || 0, n:isC ? (+PI.n || 1) : 1, apr:isC ? (parseFloat(PI.apr) || 0) : 0}; };
 function ptCycLine(w, a){ const p = ptPieces(w, a)[0]; if (!p || !p.close) return '';   /* V3.37 刷卡落在哪一期：想買日期＋請款天數 → 結帳日 → 繳款日 */
   return `<div class="sm" style="margin-top:6px;padding:8px 10px;background:var(--bg);border-radius:10px">${w.d ? md(p.buy) + ' 刷' : '還沒填日期，先當今天刷'}${p.post !== p.buy ? `・約 ${md(p.post)} 入帳` : ''} → 算 <b>${md(p.close)} 結帳</b>的帳單・<b>${md(p.date)} 繳</b>${p.n > 1 ? `（第 1 期，之後每月一期）` : ''}</div>`; }
 function ptToBP(){ const w = ptCur(), a = S.data.accounts[w.aid]; openBPAt(a && a.type === 'credit' ? (ptPieces(w, a)[0] || {}).date || '' : wD(w)); }
@@ -3625,9 +3626,9 @@ function renderPTItem(){
   const chips = ptAccs().map(x => `<button class="${x.id === f.aid ? 'on' : ''}" onclick="PI.aid='${x.id}';PI._open=null;PI._add='';PTM=0;redraw('pti')">${esc(x.name)}</button>`).join('');
   return `<div class="lin"><div class="lhd"><button class="ib" onclick="closeLayer('pti')">${ic('left',24)}</button><h2>${f.id ? '待購試算' : '新增待購'}</h2><span style="width:40px"></span></div>
     <div class="fscroll"><div class="card mt0">
-      <div class="fld"><label>品名</label><input value="${esc(f.name)}" placeholder="例：新手機" oninput="PI.name=this.value"></div>
-      <div class="fld"><label>金額</label><input inputmode="decimal" value="${esc(f.amt)}" placeholder="例：30000" oninput="PI.amt=this.value;ptRefresh()"></div>
-      <div class="fld"><label>想買日期（可空）</label><div style="display:flex;gap:8px;align-items:center"><input type="date" style="flex:1;min-width:0" value="${esc(f.d || '')}" onchange="PI.d=this.value;ptRefresh()">${f.d ? `<button class="sm" style="color:var(--acc);font-weight:600;white-space:nowrap" onclick="PI.d='';redraw('pti')">清除</button>` : ''}</div></div>
+      <div class="fld"><label>品名</label><input value="${esc(f.name)}" placeholder="例：新手機" oninput="PI.name=this.value" onfocus="ptKpShow(false)"></div>
+      <div class="fld"><label>金額</label><button id="ptAmt" onclick="ptKpShow(true)" style="width:100%;text-align:left;border:1px solid ${f._kp ? 'var(--acc)' : 'var(--line)'};background:var(--bg);border-radius:12px;padding:9px 12px;min-height:44px">${ptAmtHtml()}</button></div>
+      <div class="fld"><label>想買日期（可空）</label><div style="display:flex;gap:8px;align-items:center"><input type="date" style="flex:1;min-width:0" value="${esc(f.d || '')}" onfocus="ptKpShow(false)" onchange="PI.d=this.value;ptRefresh()">${f.d ? `<button class="sm" style="color:var(--acc);font-weight:600;white-space:nowrap" onclick="PI.d='';redraw('pti')">清除</button>` : ''}</div></div>
       <div class="fld" style="margin-bottom:4px"><label>付款帳戶</label><div class="fxc" style="margin:0;flex-wrap:wrap">${chips}</div></div>
       ${isC ? `<div class="fld" style="margin-top:10px"><div class="seg" style="display:flex"><button style="flex:1" class="${!inst ? 'on' : ''}" onclick="PI.n='1';redraw('pti')">一次付</button><button style="flex:1" class="${inst ? 'on' : ''}" onclick="PI.n=PI.n>1?PI.n:'12';redraw('pti')">分期</button></div></div>
         ${inst ? `<div class="two"><div class="fld"><label>期數</label><select onchange="ptSetN(this.value)">${[...new Set([...INST_OPTS, +f.n])].sort((x, y) => x - y).map(n => `<option value="${n}" ${+f.n === n ? 'selected' : ''}>${n} 期</option>`).join('')}<option value="custom">自訂期數…</option></select></div>
@@ -3637,7 +3638,23 @@ function renderPTItem(){
     <div style="margin:14px 16px">${f.id && f.d && !ptPast(ptCur()) ? `<button class="btn sec2" style="margin-bottom:8px" onclick="ptToBP()">買了那段能花多少 ›</button>` : ''}<button class="btn" onclick="ptSave()">儲存</button>
       <button class="btn sec2" style="margin-top:8px;padding:10px" onclick="ptSplit()">＋ 部分用別的帳戶付</button>
       ${f.id ? `<button class="btn del" style="margin-top:6px" onclick="ptDelItem()">刪除</button>` : ''}</div>
-    <div style="height:30px"></div></div></div>`;
+    <div style="height:30px"></div></div>
+    <div class="kpw" id="ptKp" style="${f._kp ? '' : 'display:none'}"><button class="kpdn" onclick="ptKpShow(false)" title="收起計算機">▼</button><div class="kp">${['7','8','9','÷','AC','4','5','6','×','⌫','1','2','3','-','00','0','.','+'].map(k => `<button class="${OPS.test(k) ? 'op' : ''}" onclick="ptKey('${k}')">${k === '⌫' ? ic('back',22) : k === '-' ? '−' : k}</button>`).join('')}<button class="ok" onclick="ptKpShow(false)">完成</button></div></div></div>`;
+}
+/* V3.38 待購金額用計算機（跟記帳頁一樣可 ＋−×÷；打開舊的第一個數字直接取代） */
+function ptAmtHtml(){ const s = String(PI.amt || ''); return s ? `${exLine(s)}<b style="font-size:17px">${rawFmt(s)}</b>` : '<span class="tx2" style="font-size:16px">例：30000</span>'; }
+function ptKpShow(on){ PI._kp = on; if (on) { PI._fresh = !!PI.amt; document.activeElement && document.activeElement.blur && document.activeElement.blur(); }
+  const k = document.getElementById('ptKp'), b = document.getElementById('ptAmt'); if (k) k.style.display = on ? '' : 'none'; if (b) b.style.borderColor = on ? 'var(--acc)' : 'var(--line)'; }
+function ptKey(k){
+  let s = String(PI.amt || ''); if (PI._fresh && (/^[0-9]$/.test(k) || k === '00' || k === '.')) s = ''; PI._fresh = false; const last = s.slice(-1);
+  if (k === 'AC') s = '';
+  else if (k === '⌫') s = s.slice(0, -1);
+  else if (OPS.test(k)) { if (!s) return; s = OPS.test(last) ? s.slice(0, -1) + k : s + k; }
+  else if (k === '.') { const seg = s.split(OPS).pop(); if (seg.includes('.')) return; s += seg === '' ? '0.' : '.'; }
+  else if (k === '00') { const seg = s.split(OPS).pop(); if (!seg || seg === '0') return; s += '00'; }
+  else { const seg = s.split(OPS).pop(); if (seg === '0') s = s.slice(0, -1) + k; else s += k; if ((s.split(OPS).pop().split('.')[1] || '').length > 2) return; }
+  if (s.length > 40) return;
+  PI.amt = s; const b = document.getElementById('ptAmt'); if (b) b.innerHTML = ptAmtHtml(); ptRefresh();
 }
 function ptResHtml(){
   const w = ptCur(), A = S.data.accounts, a = A[w.aid];
@@ -4208,9 +4225,46 @@ function srUpdate(){
   if (!any) { el.innerHTML = '<div class="empty">輸入關鍵字，或按右上角開啟更多篩選<br><small>多個關鍵字用空白分開</small></div>'; return; }
   const res = srMatch(), tw = compute().tw; let e = 0, i = 0;
   for (const t of res) { if (t.type === 'expense') e += tw[t.id].amt + tw[t.id].fee; else if (t.type === 'income') i += tw[t.id].amt; else e += tw[t.id].fee; }
-  el.innerHTML = `<div class="sec" style="margin-top:6px;position:sticky;top:0;z-index:6;background:var(--bg);padding-top:6px;padding-bottom:6px"><h3>${res.length} 筆</h3><span class="sm"><span class="exp">${twd(-e)}</span>　<span class="inc">${twd(i, true)}</span></span></div>
+  el.innerHTML = `<div class="sec" style="margin-top:6px;position:sticky;top:0;z-index:6;background:var(--bg);padding-top:6px;padding-bottom:6px"><h3>${res.length} 筆${bcCan(res) ? `<button class="sm" style="color:var(--acc);font-weight:600;margin-left:10px" onclick="openBatchCat()">批次改分類 ›</button>` : ''}</h3><span class="sm"><span class="exp">${twd(-e)}</span>　<span class="inc">${twd(i, true)}</span></span></div>
     <div class="list">${res.length ? res.slice(0, SR.limit).map(t => txnRow(t, null, true)).join('') : '<div class="empty">找不到符合的紀錄</div>'}</div>
     ${res.length > SR.limit ? `<div style="margin:12px 16px"><button class="btn sec2" onclick="SR.limit+=200;srUpdate()">顯示更多（還有 ${res.length - SR.limit} 筆）</button></div>` : ''}<div style="height:30px"></div>`;
+}
+/* ===== V3.39 批次改分類：搜尋結果 → 勾選 → 換成新分類（確認後才改，可復原） ===== */
+let BC = null;
+const bcOk = t => t.type !== 'transfer' && !!S.data.txns[t.id] && (typeof canEditTxn !== 'function' || canEditTxn(S.data.txns[t.id]));
+const bcCan = res => (typeof isPar !== 'function' || isPar()) && res.some(bcOk);
+const bcName = id => { const C = S.data.categories, c = C[id], m = c && c.parent ? C[c.parent] : null; return c ? (m ? m.name + ' › ' : '') + c.name : '（沒有分類）'; };
+function openBatchCat(){ const res = srMatch().filter(bcOk), ne = res.filter(t => t.type === 'expense').length;
+  BC = {type:ne >= res.length - ne ? 'expense' : 'income', off:new Set(), to:''}; openLayer('bcat', renderBatchCat, 'full'); }
+const bcList = () => srMatch().filter(t => bcOk(t) && t.type === BC.type);
+function bcTog(id, on){ if (on) BC.off.delete(id); else BC.off.add(id); redraw('bcat'); }
+function bcAll(on){ BC.off = on ? new Set() : new Set(bcList().map(t => t.id)); redraw('bcat'); }
+function renderBatchCat(){
+  const C = S.data.categories, all = bcList(), sel = all.filter(t => !BC.off.has(t.id)), chg = sel.filter(t => t.catId !== BC.to);
+  const mixed = srMatch().filter(bcOk).some(t => t.type !== BC.type), sum = sel.reduce((s, t) => s + (+t.amount || 0), 0);
+  const mains = Object.values(C).filter(c => c.type === BC.type && !c.parent && !c.hidden).sort(byOrder);
+  const opts = `<option value="">選新分類…</option>` + mains.map(m => `<option value="${m.id}" ${BC.to === m.id ? 'selected' : ''}>${esc(m.name)}</option>` +
+    Object.values(C).filter(c => c.parent === m.id && !c.hidden).sort(byOrder).map(c => `<option value="${c.id}" ${BC.to === c.id ? 'selected' : ''}>　${esc(m.name)} › ${esc(c.name)}</option>`).join('')).join('');
+  const rows = all.map(t => `<label class="row" style="cursor:pointer"><input type="checkbox" ${BC.off.has(t.id) ? '' : 'checked'} onchange="bcTog('${t.id}', this.checked)" style="width:20px;height:20px;flex:none;accent-color:var(--acc)"><span class="mid"><b>${esc(t.store || t.note || bcName(t.catId))}</b><small>${t.date.replace(/-/g, '/')}・${esc(bcName(t.catId))}${t.store && t.note ? '・' + esc(t.note) : ''}</small></span><span class="amt">${twd(t.amount)}</span></label>`).join('');
+  return `<div class="lin"><div class="lhd"><button class="ib" onclick="closeLayer('bcat')">${ic('left',24)}</button><h2>批次改分類</h2><span style="width:40px"></span></div>
+    <div class="fscroll">
+      ${mixed ? `<div class="seg" style="display:flex;margin:4px 16px 10px"><button style="flex:1" class="${BC.type === 'expense' ? 'on' : ''}" onclick="BC={type:'expense',off:new Set(),to:''};redraw('bcat')">支出</button><button style="flex:1" class="${BC.type === 'income' ? 'on' : ''}" onclick="BC={type:'income',off:new Set(),to:''};redraw('bcat')">收入</button></div>` : ''}
+      <div class="card mt0"><div class="fld" style="margin:0"><label>改成</label><select onchange="BC.to=this.value;redraw('bcat')">${opts}</select></div>
+        <div class="sm tx2" style="margin-top:8px">勾選 ${sel.length} 筆・${twd(sum)}${BC.to && chg.length < sel.length ? `（其中 ${sel.length - chg.length} 筆已經是這個分類）` : ''}</div>
+        <div class="sm tx2" style="margin-top:4px">只改分類，金額、日期、帳戶、備註都不動；報表、預算、分析會自動跟著變。</div></div>
+      <div class="sec"><h3>${all.length} 筆</h3><span class="sm"><button style="color:var(--acc);font-weight:600" onclick="bcAll(true)">全選</button>　<button style="color:var(--acc);font-weight:600" onclick="bcAll(false)">全不選</button></span></div>
+      <div class="list">${rows || '<div class="empty">沒有可以改的紀錄</div>'}</div>
+      <div style="height:20px"></div></div>
+    <div style="padding:10px 16px;background:var(--card);border-top:1px solid var(--line)"><button class="btn" ${BC.to && chg.length ? '' : 'disabled style="opacity:.45"'} onclick="bcApply()">${BC.to ? `改成「${esc(bcName(BC.to))}」（${chg.length} 筆）` : '先選新分類'}</button></div></div>`;
+}
+async function bcApply(){
+  if (!S.data.categories[BC.to]) return toast('請先選新分類');
+  const ids = bcList().filter(t => !BC.off.has(t.id) && t.catId !== BC.to).map(t => t.id), nm = bcName(BC.to); if (!ids.length) return toast('沒有要改的紀錄');
+  if (!confirm(`把 ${ids.length} 筆改成「${nm}」？`)) return;
+  const olds = ids.map(id => ({...S.data.txns[id]})), after = () => { render(); for (const L of [...LAYERS]) if (L.key !== 'search') redraw(L.key); srUpdate(); };
+  await bulkPut('txns', ids.map(id => ({...S.data.txns[id], catId:BC.to})));
+  closeLayer('bcat'); after();
+  undoBar(`已把 ${ids.length} 筆改成「${esc(nm)}」`, () => bulkPut('txns', olds).then(after));
 }
 
 /* ---------- family members & identity ---------- */
